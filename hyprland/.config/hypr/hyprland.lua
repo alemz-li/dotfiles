@@ -6,17 +6,19 @@
 ------------------
 
 -- See https://wiki.hypr.land/Configuring/Basics/Monitors/
+-- DP-1 sits above eDP-1; DP-1 is the origin (0,0) so all global coordinates
+-- stay positive — flameshot (and others) misplace their UI on negative coords
 hl.monitor({
 	output = "eDP-1",
 	mode = "preferred",
-	position = "auto",
+	position = "0x1440",
 	scale = "1.6",
 })
 
 hl.monitor({
 	output = "DP-1",
 	mode = "preferred",
-	position = "auto-up",
+	position = "0x0",
 	scale = "auto",
 })
 
@@ -34,7 +36,9 @@ local browser = "firefox"
 -------------------
 
 hl.on("hyprland.start", function()
-	hl.exec_cmd("waybar & hyprpaper & swaync")
+	-- hl.exec_cmd("waybar & hyprpaper & swaync")
+	hl.exec_cmd("hyprpaper")
+	hl.exec_cmd("qs")
 	hl.exec_cmd("/usr/bin/lxpolkit")
 	hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP")
 end)
@@ -165,7 +169,9 @@ hl.bind(mainMod .. " + W", hl.dsp.exec_cmd(browser))
 hl.bind(mainMod .. " + SHIFT + M", hl.dsp.exit())
 hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager))
 hl.bind(mainMod .. " + V", hl.dsp.window.float({ action = "toggle" }))
-hl.bind(mainMod .. " + R", hl.dsp.exec_cmd(menu))
+-- hl.bind(mainMod .. " + R", hl.dsp.exec_cmd(menu))
+hl.bind(mainMod .. " + R", hl.dsp.exec_cmd("qs ipc call launcher toggle"))
+hl.bind(mainMod .. " + A", hl.dsp.exec_cmd("qs ipc call controlcenter toggle"))
 hl.bind(mainMod .. " + P", hl.dsp.window.pseudo())
 hl.bind(mainMod .. " + SHIFT + P", hl.dsp.layout("togglesplit"))
 
