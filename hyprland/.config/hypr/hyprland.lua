@@ -22,6 +22,10 @@ hl.monitor({
 	scale = "auto",
 })
 
+-- Auto-manage eDP-1 on monitor hotplug / lid events; never auto-suspends
+local display = require("display")
+display.setup()
+
 ---------------------
 ---- MY PROGRAMS ----
 ---------------------
@@ -97,6 +101,10 @@ hl.config({
 	misc = {
 		force_default_wallpaper = -1,
 		disable_hyprland_logo = false,
+		-- Safety net: any input wakes a DPMS-off panel, so a blanked internal
+		-- screen can never lock you out (see display.lua)
+		key_press_enables_dpms = true,
+		mouse_move_enables_dpms = true,
 	},
 
 	input = {
@@ -156,6 +164,48 @@ hl.window_rule({
 	suppress_event = "maximize",
 })
 
+-- Zoom window rules and handlers.
+
+-- Zoom uses transparent XWayland windows for notifications, annotation,
+-- presenter controls and screen sharing. Tiling these creates oversized empty
+-- surfaces; compositor blur fills their otherwise transparent margins.
+hl.window_rule({
+	name = "zoom-transparent-surfaces",
+	match = { class = "^zoom$" },
+	float = true,
+	no_blur = true,
+	no_shadow = true,
+})
+
+-- Keep the normal home and meeting windows in the tiling layout. This rule
+-- follows the floating default so only auxiliary Zoom windows stay floating.
+-- Bare "Zoom Workplace" is also used by incoming-chat notifications.
+hl.window_rule({
+	name = "zoom-main-windows",
+	match = { class = "^zoom$", title = "^(Zoom Workplace - .*|Meeting)$" },
+	tile = true,
+})
+
+-- Zoom draws these frames itself; extra borders/rounding clip controls and
+-- outline the transparent surface instead of the visible content.
+hl.window_rule({
+	name = "zoom-floating-decoration",
+	match = { class = "^zoom$", float = true },
+	border_size = 0,
+	rounding = 0,
+	no_anim = true,
+})
+
+-- The interactive sharing toolbar and preview incorrectly advertise the X11
+-- TOOLTIP type. Override its input suppression for these two windows only.
+hl.window_rule({
+	name = "zoom-sharing-input",
+	match = { class = "^zoom$", title = "^as_(toolbar|preview)$" },
+	allows_input = true,
+	no_focus = false,
+	pin = true,
+})
+
 ----------------------
 ---- KEYBINDINGS  ----
 ----------------------
@@ -175,18 +225,18 @@ hl.bind(mainMod .. " + A", hl.dsp.exec_cmd("qs ipc call controlcenter toggle"))
 hl.bind(mainMod .. " + P", hl.dsp.window.pseudo())
 hl.bind(mainMod .. " + SHIFT + P", hl.dsp.layout("togglesplit"))
 
--- Monitor control
+-- Monitor control (display.lua keeps at least one output alive)
 hl.bind(mainMod .. " + F1", function()
-	hl.monitor({ output = "eDP-1", disabled = true })
+	display.set_internal(false)
 end)
 hl.bind(mainMod .. " + F2", function()
-	hl.monitor({ output = "eDP-1", mode = "preferred", position = "auto", scale = 1 })
+	display.set_internal(true)
 end)
 hl.bind(mainMod .. " + F3", function()
-	hl.monitor({ output = "DP1", disabled = true })
+	display.set_external(false)
 end)
 hl.bind(mainMod .. " + F4", function()
-	hl.monitor({ output = "DP1", mode = "preferred", position = "auto", scale = 1 })
+	display.set_external(true)
 end)
 
 -- Magnifier
@@ -233,17 +283,48 @@ hl.bind(mainMod .. " + L", hl.dsp.focus({ direction = "right" }))
 hl.bind(mainMod .. " + K", hl.dsp.focus({ direction = "up" }))
 hl.bind(mainMod .. " + J", hl.dsp.focus({ direction = "down" }))
 
--- Resize
-hl.bind(mainMod .. " + SHIFT + H", hl.dsp.window.resize({ x = -50, y = 0 }))
-hl.bind(mainMod .. " + SHIFT + L", hl.dsp.window.resize({ x = 50, y = 0 }))
-hl.bind(mainMod .. " + SHIFT + K", hl.dsp.window.resize({ x = 0, y = -50 }))
-hl.bind(mainMod .. " + SHIFT + J", hl.dsp.window.resize({ x = 0, y = 50 }))
+-- Resize (relative = true, else x/y are read as an absolute target size)
+hl.bind(mainMod .. " + SHIFT + H", hl.dsp.window.resize({ x = -50, y = 0, relative = true }))
+hl.bind(mainMod .. " + SHIFT + L", hl.dsp.window.resize({ x = 50, y = 0, relative = true }))
+hl.bind(mainMod .. " + SHIFT + K", hl.dsp.window.resize({ x = 0, y = -50, relative = true }))
+hl.bind(mainMod .. " + SHIFT + J", hl.dsp.window.resize({ x = 0, y = 50, relative = true }))
 
--- Move
-hl.bind(mainMod .. " + CTRL + H", hl.dsp.window.move({ direction = "left" }))
-hl.bind(mainMod .. " + CTRL + L", hl.dsp.window.move({ direction = "right" }))
-hl.bind(mainMod .. " + CTRL + K", hl.dsp.window.move({ direction = "up" }))
-hl.bind(mainMod .. " + CTRL + J", hl.dsp.window.move({ direction = "down" }))
+-- Move. A bare `direction` moves a tiled window within the layout, but slams a
+-- FLOATING one against the monitor edge -- useless for positioning it. So nudge
+-- floating windows by x/y instead (the moveactive equivalent).
+local MOVE_STEP = 50
+
+local MOVE_DELTAS = {
+	left = { x = -MOVE_STEP, y = 0 },
+	right = { x = MOVE_STEP, y = 0 },
+	up = { x = 0, y = -MOVE_STEP },
+	down = { x = 0, y = MOVE_STEP },
+}
+
+---@param direction "left"|"right"|"up"|"down"
+---@return nil
+local function move_window(direction)
+	local win = hl.get_active_window()
+	if win and win.floating then
+		local delta = MOVE_DELTAS[direction]
+		hl.dispatch(hl.dsp.window.move({ x = delta.x, y = delta.y, relative = true }))
+	else
+		hl.dispatch(hl.dsp.window.move({ direction = direction }))
+	end
+end
+
+hl.bind(mainMod .. " + CTRL + H", function()
+	move_window("left")
+end)
+hl.bind(mainMod .. " + CTRL + L", function()
+	move_window("right")
+end)
+hl.bind(mainMod .. " + CTRL + K", function()
+	move_window("up")
+end)
+hl.bind(mainMod .. " + CTRL + J", function()
+	move_window("down")
+end)
 
 -- Workspaces
 for i = 1, 10 do
@@ -260,7 +341,7 @@ hl.bind(mainMod .. " + SHIFT + S", hl.dsp.window.move({ workspace = "special:mag
 hl.bind(mainMod .. " + mouse_down", hl.dsp.focus({ workspace = "e+1" }))
 hl.bind(mainMod .. " + mouse_up", hl.dsp.focus({ workspace = "e-1" }))
 
--- Mouse
+-- Mouse (drag = true is the bindm equivalent; `mouse` is not a bind option)
 hl.bind(mainMod .. " + mouse:272", hl.dsp.window.drag(), { mouse = true })
 hl.bind(mainMod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
 

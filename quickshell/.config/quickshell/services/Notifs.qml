@@ -10,8 +10,8 @@ Singleton {
     readonly property var list: server.trackedNotifications.values
     readonly property int count: server.trackedNotifications.values.length
 
-    // Emitted for transient popups; payload is a plain object copy so the
-    // popup survives the notification being dismissed from elsewhere
+    // Emitted for the inline island banner; payload is a plain object copy so
+    // the banner survives the notification being dismissed from elsewhere
     signal popup(var data)
 
     // Best icon for a notification: its own image (e.g. avatar), then the

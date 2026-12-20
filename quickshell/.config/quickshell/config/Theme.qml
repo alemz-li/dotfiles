@@ -44,4 +44,5 @@ Singleton {
     readonly property int powerHeight: 130
     readonly property int launcherWidth: 540
     readonly property int launcherHeight: 560
+    readonly property int notifWidth: 460
 }

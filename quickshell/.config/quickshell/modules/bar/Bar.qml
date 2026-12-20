@@ -38,10 +38,9 @@ PanelWindow {
                                ? WlrKeyboardFocus.OnDemand
                                : WlrKeyboardFocus.None
 
-    // Only the island and popups receive input; clicks elsewhere pass through
+    // Only the island receives input; clicks elsewhere pass through
     mask: Region {
         item: island
-        Region { item: popups }
     }
 
     function showOsd(kind: string) {
@@ -50,6 +49,34 @@ PanelWindow {
         osdKind = kind;
         mode = "osd";
         osdTimer.restart();
+    }
+
+    // Show an incoming notification inline by expanding the island. A newer
+    // notification replaces (swaps) the current one rather than stacking.
+    function showNotif(data) {
+        if (!focusedScreen)
+            return;
+        if (mode === "control" || mode === "launcher" || mode === "power")
+            return;
+        notifBanner.setData(data);
+        mode = "notif";
+        notifTimer.restart();
+    }
+
+    function dismissNotif() {
+        if (mode === "notif")
+            mode = islandHover.hovered ? "hover" : "minimal";
+    }
+
+    Connections {
+        target: Notifs
+        function onPopup(data) { win.showNotif(data); }
+    }
+
+    Timer {
+        id: notifTimer
+        interval: 5000
+        onTriggered: win.dismissNotif()
     }
 
     Connections {
@@ -106,6 +133,7 @@ PanelWindow {
             case "control": return Theme.controlWidth;
             case "launcher": return Theme.launcherWidth;
             case "power": return Theme.powerWidth;
+            case "notif": return Theme.notifWidth;
             default: return minimalView.implicitWidth + 64;
             }
         }
@@ -116,6 +144,7 @@ PanelWindow {
             case "control": return Theme.controlHeight;
             case "launcher": return Theme.launcherHeight;
             case "power": return Theme.powerHeight;
+            case "notif": return Theme.minimalHeight + notifBanner.contentHeight;
             default: return Theme.minimalHeight;
             }
         }
@@ -124,7 +153,8 @@ PanelWindow {
             case "hover":
             case "power": return 24;
             case "control":
-            case "launcher": return Theme.radius;
+            case "launcher":
+            case "notif": return Theme.radius;
             default: return height / 2;
             }
         }
@@ -179,17 +209,25 @@ PanelWindow {
         HoverHandler {
             id: islandHover
             onHoveredChanged: {
-                if (hovered && win.mode === "minimal")
+                if (win.mode === "notif") {
+                    // Keep the notification up while it's being read
+                    if (hovered)
+                        notifTimer.stop();
+                    else
+                        notifTimer.restart();
+                } else if (hovered && win.mode === "minimal") {
                     win.mode = "hover";
-                else if (!hovered && win.mode === "hover")
+                } else if (!hovered && win.mode === "hover") {
                     win.mode = "minimal";
+                }
             }
         }
 
         TapHandler {
             acceptedButtons: Qt.LeftButton
             onTapped: {
-                if (win.mode === "minimal" || win.mode === "hover" || win.mode === "osd")
+                if (win.mode === "minimal" || win.mode === "hover"
+                    || win.mode === "osd" || win.mode === "notif")
                     win.mode = "control";
             }
         }
@@ -204,8 +242,22 @@ PanelWindow {
 
         MinimalView {
             id: minimalView
-            anchors.centerIn: parent
-            opacity: win.mode === "minimal" ? 1 : 0
+            anchors.top: parent.top
+            anchors.horizontalCenter: parent.horizontalCenter
+            height: Theme.minimalHeight
+            opacity: win.mode === "minimal" || win.mode === "notif" ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: Theme.animDurationFast } }
+        }
+
+        NotifBanner {
+            id: notifBanner
+            anchors.top: parent.top
+            anchors.topMargin: Theme.minimalHeight
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            opacity: win.mode === "notif" ? 1 : 0
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: Theme.animDurationFast } }
         }
@@ -276,13 +328,5 @@ PanelWindow {
                 }
             }
         }
-    }
-
-    NotifPopup {
-        id: popups
-        anchors.top: island.bottom
-        anchors.topMargin: 10
-        anchors.horizontalCenter: parent.horizontalCenter
-        allowed: win.focusedScreen && win.mode !== "control"
     }
 }
